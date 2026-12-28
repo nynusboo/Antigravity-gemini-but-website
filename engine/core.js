@@ -45,6 +45,31 @@
     return promise;
   }
 
+  // Default to Antigravity's native stock theme (themeEnabled = false) while keeping Gemini Web Composer active.
+  // Set `"themeEnabled": true` in theme_config.json to opt back into custom themes/wallpapers.
+  const initCfg = window.__AGY_INITIAL_CONFIG__ || {};
+  if (initCfg.themeEnabled !== true) {
+    if (typeof window.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__ === 'function') {
+      try { window.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__(); } catch (e) {}
+    }
+    [
+      'agy-live-bg-layer',
+      'antigravity-custom-theme-active',
+      'antigravity-custom-theme-metrics',
+      'agy-greeting-font-style',
+      'agy-custom-theme-sidebar-btn',
+      'agy-custom-theme-settings-btn',
+      'agy-custom-theme-modal-backdrop',
+      'agy-chibi-pet',
+      'agy-chibi-pet-bubble'
+    ].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    loadLazyModule('gemini_web_composer').catch(() => {});
+    return 'Antigravity Stock Theme + Gemini Web Composer Ready!';
+  }
+
   const STORAGE_THEME = 'agy_theme_v3';
   const STORAGE_BUBBLE = 'agy_bubble_v3';
   const STORAGE_INPUT = 'agy_input_v3';

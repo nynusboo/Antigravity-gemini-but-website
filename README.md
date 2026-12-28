@@ -86,6 +86,7 @@ chmod +x scripts/sync_plugin.sh start-antigravity-mod.command
 ```
 
 > **Tips & Security Notes:**
+> - **Stock Antigravity Theme by Default:** Custom themes/wallpapers are **disabled by default** (`"themeEnabled": false`), keeping Antigravity's native UI while injecting **Gemini Web Composer**. Set `"themeEnabled": true` in `theme_config.json` if you want custom themes/wallpapers.
 > - Pass `--skip-hook` if you do not want to register the `PreInvocation` context sync hook in `~/.gemini/config/hooks.json`.
 > - Use `--to-repo` to sync local plugin edits back into the repository.
 > - **Safe Funnel Default:** Automatic public Tailscale Funnel remounting is **disabled by default** (`127.0.0.1:8788` local-only). You can still manually enable `serve` or `funnel` via the Tailscale Bridge UI/tool, or set `AGY_AUTO_FUNNEL=1` if you explicitly want continuous public Funnel auto-heal.
