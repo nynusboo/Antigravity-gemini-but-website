@@ -174,7 +174,7 @@ const GEMINI_INSPECT_EXPR = `(() => {
   const isThinkingPlaceholder = (t) => {
     const s = (t || "").trim();
     if (!s) return false;
-    return /^(đang tư duy|thinking|đang suy nghĩ|show thinking|hiện quá trình tư duy|đang xử lý|generating|đang kết nối với antigravity.*)[\\s.…]*$/i.test(s) || /^[*•·.\\s…]+$/.test(s);
+    return /^(đang tư duy|thinking(?: it through)?|đang suy nghĩ|show thinking|hiện quá trình tư duy|đang xử lý|generating|working on it|connecting to antigravity.*|đang kết nối với antigravity.*)[\\s.…]*$/i.test(s) || /^[*•·.\\s…]+$/.test(s);
   };
   const isToolLogGarbage = (t) =>
     /buildAntigravity\\s*Mcp/i.test(t || "") || (/Antigravity\\s*Mcp/i.test(t || "") && (t.match(/Antigravity\\s*Mcp/gi) || []).length >= 2);
