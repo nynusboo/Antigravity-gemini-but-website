@@ -1026,10 +1026,10 @@ export class GeminiBrowser {
     }, 8000);
   }
 
-  async selectModel(model = "helium", effort = "medium", opts = {}) {
-    const raw = String(model || "helium").toLowerCase().trim();
+  async selectModel(model = "carbon_task", effort = "task", opts = {}) {
+    const raw = String(model || "carbon_task").toLowerCase().trim();
     const validModels = ["carbon", "neon", "helium", "carbon_task", "neon_task", "helium_task"];
-    const wantModel = validModels.includes(raw) ? raw : "helium";
+    const wantModel = validModels.includes(raw) ? raw : "carbon_task";
     const isTask = wantModel.endsWith("_task");
     const wantEffort = isTask
       ? "task"

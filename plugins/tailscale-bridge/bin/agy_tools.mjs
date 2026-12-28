@@ -452,6 +452,37 @@ function runShell(command, cwd, timeoutSec = 30, pluginDir = "") {
   });
 }
 
+function runGit(gitArgs, cwd, timeoutSec = 15, pluginDir = "") {
+  const sec = Math.max(2, Math.min(180, Number(timeoutSec) || 15));
+  return new Promise((resolve) => {
+    const execEnv = {
+      ...(pluginDir ? buildExecutionEnv(pluginDir, cwd) : process.env),
+      GIT_TERMINAL_PROMPT: "0",
+    };
+    const child = execFile(
+      "git",
+      gitArgs,
+      { cwd, env: execEnv, timeout: sec * 1000, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        const out = String(stdout || "");
+        const errOut = String(stderr || "");
+        const combined = (out + (errOut ? "\n[stderr]\n" + errOut : "")).trim();
+        const clipped = combined.length > 32000
+          ? combined.slice(0, 8000) + "\n...[truncated]...\n" + combined.slice(-22000)
+          : combined;
+        resolve({
+          ok: !err,
+          exitCode: err && typeof err.code === "number" ? err.code : (err ? 1 : 0),
+          stdout: out,
+          stderr: errOut,
+          output: clipped || (err ? err.message : ""),
+        });
+      }
+    );
+    trackSubprocess(child);
+  });
+}
+
 function parseDiagnosticsItems(rawOutput) {
   const items = [];
   const lines = String(rawOutput || "").split(/\r?\n/);
@@ -682,6 +713,34 @@ export const REMOTE_MCP_TOOLS = [
         markdown: { type: "boolean", description: "Định dạng Markdown (mặc định true)." },
       },
       required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "batch_tools",
+    description: "Gom nhiều lệnh tool (read_file, search_text, edit_file, multi_edit_file, run_command, send_message, ...) vào MỘT lần gọi MCP duy nhất để tiết kiệm hạn mức tool-call trên Gemini Web. Không hỗ trợ lồng batch_tools bên trong.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        calls: {
+          type: "array",
+          description: "Danh sách các lệnh tool chạy tuần tự (1-12 mục).",
+          items: {
+            type: "object",
+            properties: {
+              tool: { type: "string", description: "Tên tool MCP nội bộ cần gọi." },
+              args: { type: "object", description: "Tham số truyền cho tool đó." },
+            },
+            required: ["tool"],
+            additionalProperties: false,
+          },
+        },
+        stopOnError: {
+          type: "boolean",
+          description: "Dừng ngay khi một bước gặp lỗi (mặc định false).",
+        },
+      },
+      required: ["calls"],
       additionalProperties: false,
     },
   },
@@ -1315,6 +1374,53 @@ export async function executeRemoteTool(toolName, args, ctx) {
     return textRes("ok");
   }
 
+  if (toolName === "batch_tools") {
+    const rawCalls = Array.isArray(args.calls) ? args.calls : [];
+    if (!rawCalls.length) {
+      return textRes("Thiếu mảng calls (cần 1-12 bước).", true);
+    }
+    const calls = rawCalls.slice(0, 12);
+    const stopOnError = Boolean(args.stopOnError);
+    const parts = [];
+    let failedCount = 0;
+
+    for (let i = 0; i < calls.length; i += 1) {
+      const item = calls[i] || {};
+      const subTool = String(item.tool || "").trim();
+      const subArgs = item.args && typeof item.args === "object" ? item.args : {};
+      if (!subTool) {
+        failedCount += 1;
+        parts.push(`[#${i + 1} (empty) — ERR]\nThiếu tên tool.`);
+        if (stopOnError) break;
+        continue;
+      }
+      if (subTool === "batch_tools") {
+        failedCount += 1;
+        parts.push(`[#${i + 1} batch_tools — ERR]\nKhông hỗ trợ lồng batch_tools bên trong.`);
+        if (stopOnError) break;
+        continue;
+      }
+      try {
+        const res = await executeRemoteTool(subTool, subArgs, ctx);
+        const isErr = Boolean(res?.isError);
+        if (isErr) failedCount += 1;
+        const txt = Array.isArray(res?.content)
+          ? res.content.map((c) => String(c?.text || "")).join("\n")
+          : String(res || "");
+        const clipped = txt.length > 3500 ? txt.slice(0, 3500) + "\n...[truncated]..." : txt;
+        parts.push(`[#${i + 1} ${subTool} — ${isErr ? "ERR" : "OK"}]\n${clipped}`);
+        if (isErr && stopOnError) break;
+      } catch (err) {
+        failedCount += 1;
+        parts.push(`[#${i + 1} ${subTool} — ERR]\n${err?.message || String(err)}`);
+        if (stopOnError) break;
+      }
+    }
+
+    const allFailed = failedCount > 0 && failedCount === parts.length;
+    return textRes(parts.join("\n\n"), allFailed);
+  }
+
   const callId = crypto.randomUUID().slice(0, 8);
   let resolvedPath = "";
   if (args && typeof args.path === "string" && args.path.trim()) {
@@ -1589,11 +1695,25 @@ export async function executeRemoteTool(toolName, args, ctx) {
       const cwd = resolveSafePath(pluginDir, args.cwd);
       const fileArg = String(args.file || "").trim();
       if (fileArg) {
-        const diffRes = await runShell(`git diff -- "${fileArg.replace(/"/g, "")}"`, cwd, 15);
+        const diffRes = await runGit(["--no-pager", "diff", "--", fileArg], cwd, 15, pluginDir);
         return finish(diffRes.output || "(không có thay đổi)", !diffRes.ok, { resolvedPath: cwd });
       }
-      const st = await runShell("git status --short; Write-Output '---DIFF-STAT---'; git diff --stat; Write-Output '---RECENT-COMMITS---'; git log -n 5 --oneline", cwd, 15);
-      return finish(st.output, !st.ok, { resolvedPath: cwd });
+      const stRes = await runGit(["--no-pager", "status", "--short"], cwd, 15, pluginDir);
+      if (!stRes.ok) {
+        return finish(stRes.output || "Không thể đọc trạng thái git.", true, { resolvedPath: cwd });
+      }
+      const [diffStatRes, logRes] = await Promise.all([
+        runGit(["--no-pager", "diff", "--stat"], cwd, 15, pluginDir),
+        runGit(["--no-pager", "log", "-n", "5", "--oneline"], cwd, 15, pluginDir),
+      ]);
+      const sections = [
+        stRes.stdout.trim() || "(working tree clean)",
+        "---DIFF-STAT---",
+        diffStatRes.ok ? (diffStatRes.stdout.trim() || "(không có thay đổi unstaged)") : diffStatRes.output,
+        "---RECENT-COMMITS---",
+        logRes.ok ? (logRes.stdout.trim() || "(chưa có commit)") : "(chưa có commit)",
+      ];
+      return finish(sections.join("\n"), false, { resolvedPath: cwd });
     }
 
     if (toolName === "get_diagnostics") {

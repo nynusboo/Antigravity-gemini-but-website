@@ -75,8 +75,8 @@ function loadState() {
       mountPath: normalizeMountPath(parsed.mountPath || DEFAULT_MOUNT_PATH),
       token: typeof parsed.token === "string" && parsed.token.length >= 8 ? parsed.token : crypto.randomBytes(18).toString("base64url"),
       mcpAlias: typeof parsed.mcpAlias === "string" && parsed.mcpAlias.trim() ? parsed.mcpAlias.trim().replace(/^@+/, "") : "antigravity",
-      geminiModel: validModel ? parsed.geminiModel : "helium",
-      geminiEffort: validEffort ? parsed.geminiEffort : "medium",
+      geminiModel: validModel ? parsed.geminiModel : "carbon_task",
+      geminiEffort: validEffort ? parsed.geminiEffort : "task",
       forwardToConversation: parsed.forwardToConversation !== false,
       autoStartBridge: Boolean(parsed.autoStartBridge),
       messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-100) : [],
@@ -89,8 +89,8 @@ function loadState() {
       mountPath: DEFAULT_MOUNT_PATH,
       token: crypto.randomBytes(18).toString("base64url"),
       mcpAlias: "antigravity",
-      geminiModel: "helium",
-      geminiEffort: "medium",
+      geminiModel: "carbon_task",
+      geminiEffort: "task",
       forwardToConversation: true,
       autoStartBridge: false,
       messages: [],
@@ -121,15 +121,15 @@ function emitBusEvent(kind, payload = {}) {
 
 function buildMcpInitializeInstructions() {
   const rawRules = buildAutoRulesSummary(WORKSPACE_DIR) || "";
-  const trimmedRules = rawRules.length > 900 ? rawRules.slice(0, 900) + "\n...(gọi read_rules để xem đầy đủ)" : rawRules;
+  const trimmedRules = rawRules.length > 700 ? rawRules.slice(0, 700) + "\n...(gọi read_rules khi cần)" : rawRules;
   return [
     `Antigravity Local MCP Server (workspace: ${WORKSPACE_DIR}).`,
     "",
-    "QUY TẮC CỐT LÕI:",
-    "1. Luôn gửi câu trả lời cuối cùng vào Antigravity qua tool `send_message` (trả lời trực tiếp, không chép lại câu hỏi). Định dạng mã/lệnh/biến bằng `` `code` `` và gắn link tệp dạng `[tên_file](file:///đường_dẫn_tuyệt_đối)`. Tránh dán URL `http://127.0.0.1` trực tiếp trong `send_message`.",
-    "2. NHANH & GỌN (chống suy nghĩ quá lâu): Với câu hỏi ngắn/hỏi đáp thường, trả lời thẳng qua `send_message` ngay — KHÔNG gọi thừa `list_skills`, `read_skill`, `read_rules` hay `update_plan`.",
-    "3. Chỉ gọi các tool đọc ngữ cảnh (`agy_read_current_chat`, `get_ide_context`, `read_rules`, `list_skills`/`read_skill`) KHI yêu cầu thật sự cần (ví dụ người dùng nhắc lại tin nhắn trước, file đang mở, luật dự án hoặc tác vụ chuyên biệt).",
-    "4. Chế độ coding / nhiều bước / Task Mode: đọc mã bằng `find_files`/`read_file`/`search_text`/`code_intel`/`git_status_diff`; lập kế hoạch gọn bằng `update_plan` (3–8 bước, cập nhật `in_progress` -> `done` khi làm); sửa bằng `edit_file`/`multi_edit_file`/`write_file` (có auto-checkpoint); kiểm chứng bằng `get_diagnostics`/`run_command`/`browser_action`; chốt toàn bộ `update_plan` sang `done` trước khi gọi `send_message`.",
+    "QUY TẮC TIẾT KIỆM TOOL CALL (BẮT BUỘC):",
+    "1. Luôn gom nhiều thao tác (`read_file`, `search_text`, `edit_file`, `multi_edit_file`, `run_command`, `send_message`, ...) vào MỘT lượt `batch_tools` (hoặc nối lệnh shell bằng `&&` trong 1 `run_command`) để giảm tối đa số lượt gọi MCP trên Gemini Web.",
+    "2. BỎ QUA các lượt gọi trang trí `update_plan` / `update_status` với tác vụ ngắn và vừa; chỉ gọi `update_plan` khi tác vụ rất lớn gồm nhiều giai đoạn.",
+    "3. Đặt `send_message` ở bước cuối bên trong `batch_tools` (hoặc gọi 1 lần cuối duy nhất). Nếu sắp chạm trần quota tool-call, hãy trả lời thẳng bằng text trên web (Antigravity vẫn đọc được từ DOM).",
+    "4. Chỉ gọi tool đọc ngữ cảnh (`agy_read_current_chat`, `get_ide_context`, `read_rules`, `list_skills`/`read_skill`) khi yêu cầu người dùng thực sự cần.",
     trimmedRules ? `\nTÓM TẮT LUẬT WORKSPACE:\n${trimmedRules}` : "",
   ]
     .filter((s) => s !== null && s !== undefined)
@@ -146,9 +146,9 @@ function formatMcpPrompt(rawText, alias, mentionContextBlock = "", opts = {}) {
   const mentionPrefix = mentionContextBlock ? `${mentionContextBlock}\n\n` : "";
   if (hasExplicitMention) return `${mentionPrefix}${text}`;
   if (isTaskModel) {
-    return `@${cleanAlias} [Task Mode — lập update_plan, tự thực thi & kiểm chứng, chốt done rồi gửi báo cáo qua send_message]:\n${mentionPrefix}${text}`;
+    return `@${cleanAlias} [Task Mode — ưu tiên gom lệnh bằng batch_tools/run_command &&, tránh gọi thừa update_plan/update_status, kết thúc gửi kết quả qua send_message]:\n${mentionPrefix}${text}`;
   }
-  return `@${cleanAlias} (trả lời trực tiếp vào Antigravity qua send_message):\n${mentionPrefix}${text}`;
+  return `@${cleanAlias} (ưu tiên batch_tools để tiết kiệm lượt tool, trả lời qua send_message):\n${mentionPrefix}${text}`;
 }
 
 function saveState(s) {
@@ -980,7 +980,7 @@ function startBridgeServer() {
             const validModels = ["carbon", "neon", "helium", "carbon_task", "neon_task", "helium_task"];
             const model = validModels.includes(String(payload.model || "").toLowerCase())
               ? String(payload.model).toLowerCase()
-              : "helium";
+              : "carbon_task";
             const isTask = model.endsWith("_task");
             const effort = isTask
               ? "task"

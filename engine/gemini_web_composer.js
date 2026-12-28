@@ -32,8 +32,8 @@
     let stopRequested = false;
     let chromeVisible = false;
     let mcpAlias = "antigravity";
-    let geminiModel = "helium";
-    let geminiEffort = "medium";
+    let geminiModel = "carbon_task";
+    let geminiEffort = "task";
     let switchingModel = false;
     let modelSwitchSeq = 0;
     let busEpoch = "";
