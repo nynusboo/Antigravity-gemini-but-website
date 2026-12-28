@@ -2309,8 +2309,10 @@
 
     const renderModelMenu = () => {
         const models = [
+            { id: "carbon", name: "Gemini Carbon", isNew: true, hasEffort: true },
             { id: "neon", name: "Gemini Neon", isNew: true, hasEffort: true },
             { id: "helium", name: "Gemini Helium", isNew: true, hasEffort: true },
+            { id: "carbon_task", name: "Gemini Carbon", sub: "Task", isNew: true, hasEffort: false },
             { id: "neon_task", name: "Gemini Neon", sub: "Task", isNew: true, hasEffort: false },
             { id: "helium_task", name: "Gemini Helium", sub: "Task", isNew: true, hasEffort: false },
         ];
@@ -4645,7 +4647,8 @@
                 : "Enable to route chat through Gemini Web · Right-click for options";
         });
         const isTask = String(geminiModel || "").endsWith("_task");
-        const baseName = String(geminiModel || "helium").startsWith("neon") ? "Neon" : "Helium";
+        const modelStr = String(geminiModel || "helium");
+        const baseName = modelStr.startsWith("carbon") ? "Carbon" : modelStr.startsWith("neon") ? "Neon" : "Helium";
         const effDisp = isTask ? "Task" : cap(["low", "medium", "high"].includes(geminiEffort) ? geminiEffort : "medium");
         document.querySelectorAll(`.${MODEL_BTN_CLASS}`).forEach((mb) => {
             mb.classList.toggle("is-disabled", !active);

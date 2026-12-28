@@ -68,7 +68,7 @@ function loadState() {
   try {
     const raw = fs.readFileSync(STATE_PATH, "utf8");
     const parsed = JSON.parse(raw);
-    const validModel = ["neon", "helium", "neon_task", "helium_task"].includes(parsed.geminiModel);
+    const validModel = ["carbon", "neon", "helium", "carbon_task", "neon_task", "helium_task"].includes(parsed.geminiModel);
     const validEffort = ["low", "medium", "high", "task"].includes(parsed.geminiEffort);
     const next = {
       port: Number.isInteger(parsed.port) ? parsed.port : DEFAULT_PORT,
@@ -977,7 +977,7 @@ function startBridgeServer() {
           if (req.method === "POST" && route === "/gemini/model") {
             const raw = await readBody(req);
             const payload = raw ? JSON.parse(raw) : {};
-            const validModels = ["neon", "helium", "neon_task", "helium_task"];
+            const validModels = ["carbon", "neon", "helium", "carbon_task", "neon_task", "helium_task"];
             const model = validModels.includes(String(payload.model || "").toLowerCase())
               ? String(payload.model).toLowerCase()
               : "helium";
@@ -1047,7 +1047,7 @@ function startBridgeServer() {
           if (req.method === "POST" && route === "/gemini/launch") {
             const raw = await readBody(req);
             const payload = raw ? JSON.parse(raw) : {};
-            const validModels = ["neon", "helium", "neon_task", "helium_task"];
+            const validModels = ["carbon", "neon", "helium", "carbon_task", "neon_task", "helium_task"];
             if (payload.model && validModels.includes(String(payload.model).toLowerCase())) {
               state.geminiModel = String(payload.model).toLowerCase();
               state.geminiEffort = state.geminiModel.endsWith("_task")

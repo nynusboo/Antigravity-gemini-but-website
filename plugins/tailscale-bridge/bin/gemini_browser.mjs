@@ -259,7 +259,7 @@ const GEMINI_INSPECT_EXPR = `(() => {
   const modeLabel = modeBtn ? ((modeBtn.getAttribute('aria-label') || '') + ' ' + (modeBtn.innerText || '')).trim() : '';
   const taskPillBtn = Array.from(document.querySelectorAll('button')).find((b) => /^(nhiệm vụ|tasks?)$/i.test((b.innerText || '').trim()));
   const taskSelected = Boolean(taskPillBtn && (taskPillBtn.getAttribute('aria-pressed') === 'true' || taskPillBtn.getAttribute('aria-selected') === 'true'));
-  const baseDetected = /neon/i.test(modeLabel) ? 'neon' : /helium/i.test(modeLabel) ? 'helium' : '';
+  const baseDetected = /carbon/i.test(modeLabel) ? 'carbon' : /neon/i.test(modeLabel) ? 'neon' : /helium/i.test(modeLabel) ? 'helium' : '';
   const hasModePills = Boolean(taskPillBtn);
   const isExistingConv = /\\/app\\/[^/?#]+/i.test(url);
   const labelIsTask = /nhiệm vụ|\\btask\\b/i.test(modeLabel);
@@ -1028,7 +1028,7 @@ export class GeminiBrowser {
 
   async selectModel(model = "helium", effort = "medium", opts = {}) {
     const raw = String(model || "helium").toLowerCase().trim();
-    const validModels = ["neon", "helium", "neon_task", "helium_task"];
+    const validModels = ["carbon", "neon", "helium", "carbon_task", "neon_task", "helium_task"];
     const wantModel = validModels.includes(raw) ? raw : "helium";
     const isTask = wantModel.endsWith("_task");
     const wantEffort = isTask
@@ -1071,7 +1071,7 @@ export class GeminiBrowser {
   async _runSelectModel(wantModel, wantEffort, opts = {}) {
     this._lastMirroredText = "";
     const isTask = wantModel.endsWith("_task");
-    const baseModel = wantModel.startsWith("neon") ? "neon" : "helium";
+    const baseModel = wantModel.startsWith("carbon") ? "carbon" : wantModel.startsWith("neon") ? "neon" : "helium";
     const page = await this.ensureGeminiPage();
 
     const result = await this.withSocket(page.webSocketDebuggerUrl, async (send) => {
@@ -1223,9 +1223,11 @@ export class GeminiBrowser {
         return { ok: false, error: "Không tìm thấy nút chọn model trên Gemini Web." };
       }
 
-      // 1. Chọn Model (Helium / Neon)
+      // 1. Chọn Model (Carbon / Neon / Helium)
+      const modelRegexLiteral =
+        baseModel === "carbon" ? "/\\bcarbon\\b/i" : baseModel === "neon" ? "/\\bneon\\b/i" : "/\\bhelium\\b/i";
       const modelMatch = await evl(`(() => {
-        const re = ${baseModel === "neon" ? "/\\bneon\\b/i" : "/\\bhelium\\b/i"};
+        const re = ${modelRegexLiteral};
         const items = Array.from(document.querySelectorAll('[role="menu"] [role="menuitemradio"]'));
         const target = items.find((el) => re.test(el.innerText || ""));
         if (!target) return null;
@@ -1244,7 +1246,7 @@ export class GeminiBrowser {
           await sleep(420);
           // Kiểm tra chắc chắn model đã được chọn; nếu chưa, fallback DOM .click()
           const stillUnchecked = await evl(`(() => {
-            const re = ${baseModel === "neon" ? "/\\bneon\\b/i" : "/\\bhelium\\b/i"};
+            const re = ${modelRegexLiteral};
             const t = Array.from(document.querySelectorAll('[role="menu"] [role="menuitemradio"]')).find((el) => re.test(el.innerText || ""));
             if (t && t.getAttribute("aria-checked") !== "true") { t.click(); return true; }
             return false;
