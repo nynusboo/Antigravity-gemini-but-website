@@ -1278,7 +1278,24 @@ function startBridgeServer() {
 
                 if (!isTaskModel || round >= MAX_TASK_ROUNDS) break;
                 if (!result || result.stopped || result.needLogin || geminiBrowser._stopRequested) break;
-                if (!result.ok && !busEvents.some((e) => e.id > roundStartSeq && e.turnId === currentActiveTurnId && e.kind === "assistant")) break;
+
+                const roundEvs = busEvents.filter((e) => e.id > roundStartSeq && e.turnId === currentActiveTurnId);
+                const roundHasAssistant = roundEvs.some((e) => e.kind === "assistant");
+                const roundTools = roundEvs.filter((e) => e.kind === "tool");
+                const rawReplyText = String(result?.reply || "").trim();
+                const rawErrText = String(result?.error || "").trim();
+                if (/chrome gemini web đã đóng/i.test(rawErrText)) break;
+
+                const hitToolQuota = /0 lượt gọi tool|chạm trần hạn mức gọi công cụ|tool call limit|out of tool calls|no tool calls remaining/i.test(`${rawReplyText}\n${rawErrText}`);
+                if (hitToolQuota) {
+                  emitBusEvent("status", { text: "Phiên Gemini Web đã chạm trần tool call — hãy mở New Chat để reset quota.", turnId: currentActiveTurnId });
+                  break;
+                }
+
+                const emptyStopped = !result.ok && /đã dừng xử lý nhưng không trả về nội dung/i.test(rawErrText);
+                const ranToolsWithoutReply = roundTools.length > 0 && !roundHasAssistant && (!rawReplyText || rawReplyText.length < 180);
+                const explicitAskContinue = !roundHasAssistant && /(?:gõ|nhập|type|say)\s+[`"']?continue[`"']?|tiếp tục ở lượt sau|chưa hoàn tất/i.test(rawReplyText);
+                if (!result.ok && !roundHasAssistant && !emptyStopped && !ranToolsWithoutReply) break;
 
                 const turnEvs = busEvents.filter((e) => e.id > startSeq && e.turnId === currentActiveTurnId);
                 const planEvs = turnEvs.filter((e) => e.kind === "plan" && Array.isArray(e.steps));
@@ -1291,15 +1308,18 @@ function startBridgeServer() {
                 const lastVerify = verifyEvs.length ? verifyEvs[verifyEvs.length - 1] : null;
                 const lastCheckFailed = Boolean(lastVerify && lastVerify.ok === false);
 
-                if (!unfinishedSteps.length && !lastCheckFailed) break;
+                if (!unfinishedSteps.length && !lastCheckFailed && !emptyStopped && !ranToolsWithoutReply && !explicitAskContinue) break;
 
                 if (lastCheckFailed) {
                   emitBusEvent("status", { text: `Auto-fix vòng ${round + 1}/${MAX_TASK_ROUNDS}...`, turnId: currentActiveTurnId });
-                  currentPrompt = `Kết nối tới @${alias} mcp: lệnh kiểm tra/build (${lastVerify.tool}) vừa báo lỗi. Hãy đọc lỗi, sửa file, chạy lại kiểm chứng đến khi PASS 100%, cập nhật update_plan sang done rồi gọi send_message.`;
-                } else {
+                  currentPrompt = `@${alias} continue — lệnh kiểm tra/build (${lastVerify.tool}) vừa báo lỗi. Dùng batch_tools/run_command đọc lỗi, sửa file, chạy lại kiểm chứng đến khi PASS rồi gửi kết quả qua send_message.`;
+                } else if (unfinishedSteps.length) {
                   const pendingNames = unfinishedSteps.map((s) => s.title).slice(0, 3).join(", ");
                   emitBusEvent("status", { text: `Tiếp tục vòng ${round + 1}/${MAX_TASK_ROUNDS}...`, turnId: currentActiveTurnId });
-                  currentPrompt = `Kết nối tới @${alias} mcp: còn ${unfinishedSteps.length} bước chưa xong trong Plan (${pendingNames}). Hãy tiếp tục thực hiện cho đến khi hoàn tất toàn bộ, chạy kiểm chứng PASS, đánh dấu update_plan sang done rồi gọi send_message.`;
+                  currentPrompt = `@${alias} continue — còn ${unfinishedSteps.length} bước chưa xong (${pendingNames}). Ưu tiên gom thao tác bằng batch_tools để tiết kiệm lượt tool, hoàn tất kiểm chứng rồi gửi kết quả qua send_message.`;
+                } else {
+                  emitBusEvent("status", { text: `Tự tiếp tục nhiệm vụ (vòng ${round + 1}/${MAX_TASK_ROUNDS})...`, turnId: currentActiveTurnId });
+                  currentPrompt = `@${alias} continue — tiếp tục nhiệm vụ đang làm dở ngay từ bước vừa dừng (ưu tiên gom thao tác vào batch_tools để tiết kiệm lượt tool), hoàn tất kiểm chứng rồi gửi kết quả cuối qua send_message.`;
                 }
                 await new Promise((r) => setTimeout(r, 1200));
                 if (geminiBrowser._stopRequested) break;
