@@ -282,8 +282,10 @@ export function killAllActiveSubprocesses() {
     try {
       if (process.platform === "win32" && child.pid) {
         execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
+      } else if (process.platform !== "win32" && child.pid) {
+        try { process.kill(-child.pid, "SIGTERM"); } catch {}
       }
-      child.kill();
+      child.kill("SIGTERM");
       killed += 1;
     } catch {}
     activeSubprocesses.delete(child);

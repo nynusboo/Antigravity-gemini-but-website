@@ -312,9 +312,7 @@ pub fn scan_user_media(paths: &AppPaths, md5_cache: &Md5Cache) -> Value {
                 by_hash.insert(md5, (item, is_active));
             }
             Some((existing, existing_active)) => {
-                if (is_active && !*existing_active)
-                    || (!*existing_active && item.added_at > existing.added_at)
-                {
+                if (item.added_at > existing.added_at || is_active) && !*existing_active {
                     *existing = item;
                     *existing_active = is_active;
                 }
@@ -756,10 +754,10 @@ fn handle_delete_media(
                                     .as_ref()
                                     == Some(t_md5)
                         });
-                        if same_file || same_md5 {
-                            if fs::remove_file(&candidate).is_ok() {
-                                deleted_files.push(entry.file_name().to_string_lossy().into_owned());
-                            }
+                        if (same_file || same_md5)
+                            && fs::remove_file(&candidate).is_ok()
+                        {
+                            deleted_files.push(entry.file_name().to_string_lossy().into_owned());
                         }
                     }
                 }

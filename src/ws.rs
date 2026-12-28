@@ -57,7 +57,7 @@ pub fn sha1(input: &[u8]) -> [u8; 20] {
     let mut h4: u32 = 0xC3D2_E1F0;
 
     let bit_len = (input.len() as u64) * 8;
-    let mut msg = Vec::with_capacity(((input.len() + 9 + 63) / 64) * 64);
+    let mut msg = Vec::with_capacity((input.len() + 9).div_ceil(64) * 64);
     msg.extend_from_slice(input);
     msg.push(0x80);
     while (msg.len() % 64) != 56 {

@@ -412,15 +412,26 @@ function resolveSafePath(pluginDir, inputPath) {
   const raw = String(inputPath || "").trim();
   const target = raw ? (path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(workspaceDir, raw)) : path.resolve(workspaceDir);
   const lower = target.toLowerCase();
+  const home = os.homedir().toLowerCase();
   const forbidden = [
     "c:\\windows",
     "c:\\program files",
     "c:\\program files (x86)",
     "c:\\programdata\\microsoft",
+    "/system",
+    "/etc/shadow",
+    "/private/etc/shadow",
+    "/etc/sudoers",
+    "/private/etc/sudoers",
+    path.join(home, ".ssh"),
+    path.join(home, ".aws"),
+    path.join(home, ".gnupg"),
+    path.join(home, ".gemini", "config", "config.json"),
+    path.join(home, ".config", "gh", "hosts.yml"),
   ];
   for (const f of forbidden) {
-    if (lower === f || lower.startsWith(f + "\\")) {
-      throw new Error(`Bị chặn truy cập đường dẫn hệ thống: ${target}`);
+    if (lower === f || lower.startsWith(f + "\\") || lower.startsWith(f + "/")) {
+      throw new Error(`Bị chặn truy cập đường dẫn hệ thống/nhạy cảm: ${target}`);
     }
   }
   if (lower.includes("app.asar")) {

@@ -10,6 +10,7 @@ import { GeminiBrowser } from "./gemini_browser.mjs";
 import {
   REMOTE_MCP_TOOLS,
   executeRemoteTool,
+  readRuntimeEnv,
   persistRuntimeEnvIfPresent,
   readAntigravityTranscript,
   readAntigravityTimeline,
@@ -54,8 +55,31 @@ const geminiBrowser = new GeminiBrowser(CHROME_PROFILE_DIR, 9333);
 
 persistRuntimeEnvIfPresent(PLUGIN_DIR);
 
+function getWorkspaceDir() {
+  try {
+    const ws = readRuntimeEnv(PLUGIN_DIR).workspaceDir;
+    if (ws && typeof ws === "string" && ws.trim()) return ws.trim();
+  } catch {
+    // fallback
+  }
+  return WORKSPACE_DIR;
+}
+
+function isAllowedLocalOrigin(origin) {
+  const o = String(origin || "").trim();
+  if (!o) return true;
+  return /^(https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?|vscode-file:\/\/.+|file:\/\/.*)$/i.test(o);
+}
+
 function logHttp(method, rawUrl, status, extra = "") {
   try {
+    if (fs.existsSync(HTTP_LOG_PATH)) {
+      const st = fs.statSync(HTTP_LOG_PATH);
+      if (st.size > 1_048_576) {
+        const buf = fs.readFileSync(HTTP_LOG_PATH);
+        fs.writeFileSync(HTTP_LOG_PATH, buf.subarray(Math.max(0, buf.length - 262_144)));
+      }
+    }
     const safeUrl = state?.token ? String(rawUrl || "").replaceAll(state.token, "<token>") : String(rawUrl || "");
     const line = `[${new Date().toISOString()}] ${method} ${safeUrl} -> ${status}${extra ? " " + extra : ""}\n`;
     fs.appendFileSync(HTTP_LOG_PATH, line, "utf8");
@@ -120,10 +144,11 @@ function emitBusEvent(kind, payload = {}) {
 }
 
 function buildMcpInitializeInstructions() {
-  const rawRules = buildAutoRulesSummary(WORKSPACE_DIR) || "";
+  const wsDir = getWorkspaceDir();
+  const rawRules = buildAutoRulesSummary(wsDir) || "";
   const trimmedRules = rawRules.length > 700 ? rawRules.slice(0, 700) + "\n...(gọi read_rules khi cần)" : rawRules;
   return [
-    `Antigravity Local MCP Server (workspace: ${WORKSPACE_DIR}).`,
+    `Antigravity Local MCP Server (workspace: ${wsDir}).`,
     "",
     "QUY TẮC TIẾT KIỆM TOOL CALL (BẮT BUỘC):",
     "1. Luôn gom nhiều thao tác (`read_file`, `search_text`, `edit_file`, `multi_edit_file`, `run_command`, `send_message`, ...) vào MỘT lượt `batch_tools` (hoặc nối lệnh shell bằng `&&` trong 1 `run_command`) để giảm tối đa số lượt gọi MCP trên Gemini Web.",
@@ -716,17 +741,22 @@ async function forwardPromptToAntigravity(text, meta = {}) {
 
 function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data, null, 2);
-  res.writeHead(status, {
+  const reqOrigin = String(res?.req?.headers?.origin || "").trim();
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
-    "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type,Authorization,Accept,Mcp-Session-Id,MCP-Protocol-Version",
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
+    Vary: "Origin",
     ...extraHeaders,
-  });
+  };
+  if (reqOrigin && isAllowedLocalOrigin(reqOrigin)) {
+    headers["Access-Control-Allow-Origin"] = reqOrigin;
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -751,7 +781,7 @@ function readBody(req, limit = 256 * 1024) {
 function checkAuth(req) {
   if (!state.token) return true;
   const auth = String(req.headers.authorization || "");
-  return auth === `Bearer ${state.token}`;
+  return timingSafeStrEq(auth, `Bearer ${state.token}`);
 }
 
 function timingSafeStrEq(a, b) {
@@ -825,12 +855,16 @@ function startBridgeServer() {
   return new Promise((resolve) => {
     bridgeError = null;
     const srv = http.createServer(async (req, res) => {
+      const reqOrigin = String(req.headers.origin || "").trim();
+      const allowOrigin = isAllowedLocalOrigin(reqOrigin) ? reqOrigin : "";
       if (req.method === "OPTIONS") {
-        res.writeHead(204, {
-          "Access-Control-Allow-Origin": "*",
+        const optHeaders = {
           "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type,Authorization,Accept,Mcp-Session-Id,MCP-Protocol-Version",
-        });
+          Vary: "Origin",
+        };
+        if (allowOrigin) optHeaders["Access-Control-Allow-Origin"] = allowOrigin;
+        res.writeHead(204, optHeaders);
         res.end();
         return;
       }
@@ -860,10 +894,11 @@ function startBridgeServer() {
       };
       const route = stripMount(normalized);
 
-      // Internal control endpoint (chỉ từ 127.0.0.1) để UI MCP đồng bộ Stop với --daemon
+      // Internal control endpoint (chỉ từ 127.0.0.1 và Origin nội bộ) để UI MCP đồng bộ Stop với --daemon
       const isDirectLocal =
         !req.headers["x-forwarded-for"] &&
         !req.headers["tailscale-user-login"] &&
+        isAllowedLocalOrigin(reqOrigin) &&
         (req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::1" || req.socket.remoteAddress === "::ffff:127.0.0.1");
 
       if (isDirectLocal && req.method === "POST" && route === "/_internal/shutdown") {
@@ -1133,15 +1168,15 @@ function startBridgeServer() {
             const u = new URL(req.url || "/", "http://127.0.0.1");
             const q = u.searchParams.get("q") || "";
             const limit = Number(u.searchParams.get("limit") || "25") || 25;
-            return sendJson(res, 200, { ok: true, files: listRichMentions(q, limit), workspaceDir: WORKSPACE_DIR });
+            return sendJson(res, 200, { ok: true, files: listRichMentions(q, limit), workspaceDir: getWorkspaceDir() });
           }
           if (req.method === "GET" && route === "/gemini/policy") {
-            return sendJson(res, 200, { ok: true, policy: loadPolicy(PLUGIN_DIR, WORKSPACE_DIR) });
+            return sendJson(res, 200, { ok: true, policy: loadPolicy(PLUGIN_DIR, getWorkspaceDir()) });
           }
           if (req.method === "POST" && route === "/gemini/policy") {
             const raw = await readBody(req);
             const payload = raw ? JSON.parse(raw) : {};
-            const next = savePolicy(PLUGIN_DIR, payload, WORKSPACE_DIR);
+            const next = savePolicy(PLUGIN_DIR, payload, getWorkspaceDir());
             return sendJson(res, 200, { ok: true, policy: next });
           }
           if (req.method === "GET" && route === "/gemini/ide-context") {
@@ -1171,12 +1206,14 @@ function startBridgeServer() {
               return sendJson(res, 404, { ok: false, error: "Media không tồn tại hoặc ngoài phạm vi cho phép." });
             }
             const buf = fs.readFileSync(resolved);
-            res.writeHead(200, {
+            const mediaHeaders = {
               "Content-Type": mimeMap[ext],
               "Content-Length": buf.length,
-              "Access-Control-Allow-Origin": "*",
               "Cache-Control": "no-store",
-            });
+              Vary: "Origin",
+            };
+            if (allowOrigin) mediaHeaders["Access-Control-Allow-Origin"] = allowOrigin;
+            res.writeHead(200, mediaHeaders);
             res.end(buf);
             return;
           }
@@ -1203,7 +1240,7 @@ function startBridgeServer() {
           if (req.method === "GET" && route === "/gemini/diff") {
             const u = new URL(req.url || "/", "http://127.0.0.1");
             const tid = u.searchParams.get("turnId") || "";
-            return sendJson(res, 200, getTurnDiff(PLUGIN_DIR, tid, WORKSPACE_DIR));
+            return sendJson(res, 200, getTurnDiff(PLUGIN_DIR, tid, getWorkspaceDir()));
           }
           if (req.method === "GET" && route === "/gemini/checkpoints") {
             return sendJson(res, 200, { ok: true, checkpoints: listCheckpoints(PLUGIN_DIR, 20) });
@@ -1239,7 +1276,7 @@ function startBridgeServer() {
             }
             // Chỉ gắn ngữ cảnh khi người dùng chủ động @mention tệp/terminal/problems; rules & hướng dẫn MCP đã nằm gọn trong MCP initialize.instructions
             const mentionBlock = buildMentionContextBlock(message, payload.mentions, { convId, ideContext: payload.ideContext });
-            const preTurnHook = await runLifecycleHooks(PLUGIN_DIR, "pre_turn", { turnId, conversationId: convId, message: message.slice(0, 400) }, WORKSPACE_DIR).catch(() => ({ blocked: false }));
+            const preTurnHook = await runLifecycleHooks(PLUGIN_DIR, "pre_turn", { turnId, conversationId: convId, message: message.slice(0, 400) }, getWorkspaceDir()).catch(() => ({ blocked: false }));
             if (preTurnHook && preTurnHook.blocked) {
               return sendJson(res, 200, { ok: false, error: `Bị chặn bởi pre_turn hook: ${preTurnHook.reason}`, turnId });
             }
@@ -1332,7 +1369,7 @@ function startBridgeServer() {
 
             const mcpReplies = busEvents.filter((e) => e.id > startSeq && e.turnId === String(turnId || "") && e.kind === "assistant").map((e) => e.text).filter(Boolean);
             const mcpTools = busEvents.filter((e) => e.id > startSeq && e.turnId === String(turnId || "") && e.kind === "tool").map((e) => e.tool);
-            runLifecycleHooks(PLUGIN_DIR, "post_turn", { turnId, conversationId: convId, toolsCount: mcpTools.length, ok: Boolean(mcpReplies.length || result?.ok) }, WORKSPACE_DIR).catch(() => {});
+            runLifecycleHooks(PLUGIN_DIR, "post_turn", { turnId, conversationId: convId, toolsCount: mcpTools.length, ok: Boolean(mcpReplies.length || result?.ok) }, getWorkspaceDir()).catch(() => {});
             if (mcpReplies.length) {
               return sendJson(res, 200, {
                 ok: true,
