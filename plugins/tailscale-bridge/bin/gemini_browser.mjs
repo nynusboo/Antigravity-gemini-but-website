@@ -161,10 +161,13 @@ const GEMINI_INSPECT_EXPR = `(() => {
     const targets = answerKids.length ? answerKids : [el];
     const parts = targets.map((tEl) => {
       const clone = tEl.cloneNode(true);
-      clone.querySelectorAll('button, [role="toolbar"], [role="menu"], svg, style, script').forEach((n) => n.remove());
+      clone.querySelectorAll('button, [role="toolbar"], [role="menu"], svg, style, script, .cdk-visually-hidden, .sr-only, [class*="visually-hidden"]').forEach((n) => n.remove());
       return (clone.innerText || clone.textContent || "").replace(/\\n{3,}/g, "\\n\\n").trim();
     }).filter(Boolean);
-    return parts.join("\\n\\n").trim();
+    let cleaned = parts.join("\\n\\n").trim().replace(/^Gemini\\s+said\\s*/i, "").trim();
+    const withoutEcho = cleaned.replace(/\\n*@antigravity\\s*(?:\\([^)]*\\)|\\[[^\\]]*\\])?:\\s*[\\s\\S]*$/i, "").trim();
+    if (withoutEcho) cleaned = withoutEcho;
+    return cleaned;
   };
   const isPermissionText = (t) =>
     /cho phép gemini sử dụng|allow gemini to use|xem xét quyền|review permissions|không cần hỏi lại|without asking again/i.test(t || "");

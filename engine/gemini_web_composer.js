@@ -4218,6 +4218,16 @@
             return { el, ts };
         });
 
+        const nowTs = Date.now();
+        let lastKnownIdx = -1;
+        for (let i = 0; i < nativeWithTs.length; i += 1) {
+            if (nativeWithTs[i].ts > 0) lastKnownIdx = i;
+        }
+        // Any trailing live native turns not yet indexed in transcript.jsonl are newer than older Gemini Web turns
+        for (let i = lastKnownIdx + 1; i < nativeWithTs.length; i += 1) {
+            if (nativeWithTs[i].ts === 0) nativeWithTs[i].ts = nowTs + i;
+        }
+
         const hasTimeline = nativeWithTs.some((n) => n.ts > 0);
         // Tìm node <h1 class="sr-only"> để luôn giữ ở đầu (không bao giờ chèn lên trước nó)
         const srOnly = Array.from(msgList.children).find((c) => c.classList && c.classList.contains("sr-only"));
@@ -4240,8 +4250,11 @@
                     }
                 }
                 if (!placed) {
-                    beforeEl = null; // mới hơn tất cả tin nhắn Antigravity -> nằm ở cuối
-                    placed = true;
+                    const hasAnchor = Boolean(String(node.dataset.anchorText || "").trim());
+                    if (!hasAnchor || nowTs - turnTs <= 5000) {
+                        beforeEl = null; // mới hơn tất cả tin nhắn Antigravity -> nằm ở cuối
+                        placed = true;
+                    }
                 }
             }
 
