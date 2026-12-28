@@ -1460,7 +1460,7 @@ export class GeminiBrowser {
     let autoPoppedChrome = false;
     const wasVisibleBefore = this.visible;
     try {
-      const page = await this.ensureGeminiPage();
+      let page = await this.ensureGeminiPage();
       // Đợi ngầm tối đa ~8s để trang Gemini render xong ô nhập trước khi kết luận cần đăng nhập (KHÔNG bật Chrome sớm!)
       let lastEvalErr = "";
       const inspectSafe = async () => {
@@ -1771,8 +1771,27 @@ export class GeminiBrowser {
             return null;
           }, 10000);
         } catch {
-          // Nếu WS bị ngắt giữa chừng (ví dụ trang chuyển route), đợi ngắn rồi kết nối lại
-          await sleep(500);
+          if (this._stopRequested) {
+            return { ok: true, stopped: true, reply: latestReply || "", url: page?.url || "" };
+          }
+          await sleep(600);
+          if (!(await this.cdpAlive())) {
+            if (latestReply) {
+              return { ok: true, reply: latestReply, partial: true, url: page?.url || "" };
+            }
+            return {
+              ok: false,
+              error: "Chrome Gemini Web đã đóng trong lúc chờ phản hồi. Hãy thử gửi lại.",
+              url: page?.url || "",
+            };
+          }
+          const refreshedPages = await this.listPages().catch(() => []);
+          const nextPage =
+            refreshedPages.find((p) => /gemini\.google\.com/i.test(p.url || "")) ||
+            refreshedPages[0];
+          if (nextPage && nextPage.webSocketDebuggerUrl) {
+            page = nextPage;
+          }
         }
         if (loopReturn) return loopReturn;
       }
