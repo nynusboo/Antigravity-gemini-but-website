@@ -150,10 +150,10 @@ function buildMcpInitializeInstructions() {
   return [
     `Antigravity Local MCP Server (workspace: ${wsDir}).`,
     "",
-    "QUY TẮC TIẾT KIỆM TOOL CALL (BẮT BUỘC):",
-    "1. Luôn gom nhiều thao tác (`read_file`, `search_text`, `edit_file`, `multi_edit_file`, `run_command`, `send_message`, ...) vào MỘT lượt `batch_tools` (hoặc nối lệnh shell bằng `&&` trong 1 `run_command`) để giảm tối đa số lượt gọi MCP trên Gemini Web.",
-    "2. BỎ QUA các lượt gọi trang trí `update_plan` / `update_status` với tác vụ ngắn và vừa; chỉ gọi `update_plan` khi tác vụ rất lớn gồm nhiều giai đoạn.",
-    "3. Đặt `send_message` ở bước cuối bên trong `batch_tools` (hoặc gọi 1 lần cuối duy nhất). Nếu sắp chạm trần quota tool-call, hãy trả lời thẳng bằng text trên web (Antigravity vẫn đọc được từ DOM).",
+    "QUY TẮC TIẾT KIỆM TOOL CALL:",
+    "1. Luôn gửi câu trả lời cuối cùng vào Antigravity qua tool `send_message`. Với câu hỏi ngắn/chào hỏi, trả lời thẳng qua `send_message` ngay.",
+    "2. BỎ QUA các lượt gọi trang trí `update_plan` / `update_status` với tác vụ ngắn và vừa; ưu tiên nối lệnh shell bằng `&&` trong một `run_command`.",
+    "3. Nếu sắp chạm trần quota tool-call, hãy trả lời thẳng bằng text trên web (Antigravity vẫn đọc được từ DOM).",
     "4. Chỉ gọi tool đọc ngữ cảnh (`agy_read_current_chat`, `get_ide_context`, `read_rules`, `list_skills`/`read_skill`) khi yêu cầu người dùng thực sự cần.",
     trimmedRules ? `\nTÓM TẮT LUẬT WORKSPACE:\n${trimmedRules}` : "",
   ]
@@ -171,9 +171,9 @@ function formatMcpPrompt(rawText, alias, mentionContextBlock = "", opts = {}) {
   const mentionPrefix = mentionContextBlock ? `${mentionContextBlock}\n\n` : "";
   if (hasExplicitMention) return `${mentionPrefix}${text}`;
   if (isTaskModel) {
-    return `@${cleanAlias} [Task Mode — ưu tiên gom lệnh bằng batch_tools/run_command &&, tránh gọi thừa update_plan/update_status, kết thúc gửi kết quả qua send_message]:\n${mentionPrefix}${text}`;
+    return `@${cleanAlias} [Task Mode — nối lệnh bằng && trong run_command, tránh gọi thừa update_plan/update_status, kết thúc gửi kết quả qua send_message]:\n${mentionPrefix}${text}`;
   }
-  return `@${cleanAlias} (ưu tiên batch_tools để tiết kiệm lượt tool, trả lời qua send_message):\n${mentionPrefix}${text}`;
+  return `@${cleanAlias} (trả lời trực tiếp vào Antigravity qua send_message):\n${mentionPrefix}${text}`;
 }
 
 function saveState(s) {
@@ -954,7 +954,7 @@ function startBridgeServer() {
                 return;
               }
               logHttp(req.method, rawUrl, 200, `rpc=${rpcMethod} ua="${ua}"`);
-              return sendJson(res, 200, responses);
+              return sendJson(res, 200, responses, { "Access-Control-Allow-Origin": "*" });
             }
             const reply = await handleRemoteMcpRpc(parsed);
             if (!reply) {
@@ -964,7 +964,7 @@ function startBridgeServer() {
               return;
             }
             logHttp(req.method, rawUrl, 200, `rpc=${rpcMethod} ua="${ua}"`);
-            return sendJson(res, 200, reply);
+            return sendJson(res, 200, reply, { "Access-Control-Allow-Origin": "*" });
           } catch (err) {
             logHttp(req.method, rawUrl, 400, `err="${err?.message || err}"`);
             return sendJson(res, 400, {

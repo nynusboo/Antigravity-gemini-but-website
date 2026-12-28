@@ -728,34 +728,6 @@ export const REMOTE_MCP_TOOLS = [
     },
   },
   {
-    name: "batch_tools",
-    description: "Gom nhiều lệnh tool (read_file, search_text, edit_file, multi_edit_file, run_command, send_message, ...) vào MỘT lần gọi MCP duy nhất để tiết kiệm hạn mức tool-call trên Gemini Web. Không hỗ trợ lồng batch_tools bên trong.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        calls: {
-          type: "array",
-          description: "Danh sách các lệnh tool chạy tuần tự (1-12 mục).",
-          items: {
-            type: "object",
-            properties: {
-              tool: { type: "string", description: "Tên tool MCP nội bộ cần gọi." },
-              args: { type: "object", description: "Tham số truyền cho tool đó." },
-            },
-            required: ["tool"],
-            additionalProperties: false,
-          },
-        },
-        stopOnError: {
-          type: "boolean",
-          description: "Dừng ngay khi một bước gặp lỗi (mặc định false).",
-        },
-      },
-      required: ["calls"],
-      additionalProperties: false,
-    },
-  },
-  {
     name: "update_status",
     description: "Cập nhật dòng trạng thái ngắn đang làm gì trên thanh trạng thái của Antigravity.",
     inputSchema: {
@@ -1383,53 +1355,6 @@ export async function executeRemoteTool(toolName, args, ctx) {
     if (steps.length) emit("plan", { steps, focus });
     if (focus) emit("status", { text: focus });
     return textRes("ok");
-  }
-
-  if (toolName === "batch_tools") {
-    const rawCalls = Array.isArray(args.calls) ? args.calls : [];
-    if (!rawCalls.length) {
-      return textRes("Thiếu mảng calls (cần 1-12 bước).", true);
-    }
-    const calls = rawCalls.slice(0, 12);
-    const stopOnError = Boolean(args.stopOnError);
-    const parts = [];
-    let failedCount = 0;
-
-    for (let i = 0; i < calls.length; i += 1) {
-      const item = calls[i] || {};
-      const subTool = String(item.tool || "").trim();
-      const subArgs = item.args && typeof item.args === "object" ? item.args : {};
-      if (!subTool) {
-        failedCount += 1;
-        parts.push(`[#${i + 1} (empty) — ERR]\nThiếu tên tool.`);
-        if (stopOnError) break;
-        continue;
-      }
-      if (subTool === "batch_tools") {
-        failedCount += 1;
-        parts.push(`[#${i + 1} batch_tools — ERR]\nKhông hỗ trợ lồng batch_tools bên trong.`);
-        if (stopOnError) break;
-        continue;
-      }
-      try {
-        const res = await executeRemoteTool(subTool, subArgs, ctx);
-        const isErr = Boolean(res?.isError);
-        if (isErr) failedCount += 1;
-        const txt = Array.isArray(res?.content)
-          ? res.content.map((c) => String(c?.text || "")).join("\n")
-          : String(res || "");
-        const clipped = txt.length > 3500 ? txt.slice(0, 3500) + "\n...[truncated]..." : txt;
-        parts.push(`[#${i + 1} ${subTool} — ${isErr ? "ERR" : "OK"}]\n${clipped}`);
-        if (isErr && stopOnError) break;
-      } catch (err) {
-        failedCount += 1;
-        parts.push(`[#${i + 1} ${subTool} — ERR]\n${err?.message || String(err)}`);
-        if (stopOnError) break;
-      }
-    }
-
-    const allFailed = failedCount > 0 && failedCount === parts.length;
-    return textRes(parts.join("\n\n"), allFailed);
   }
 
   const callId = crypto.randomUUID().slice(0, 8);
