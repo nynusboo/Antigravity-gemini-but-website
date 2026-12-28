@@ -360,6 +360,7 @@ export class GeminiBrowser {
     this.hwnd = null;
     this.visible = false;
     this.headless = false;
+    this._switchingMode = false;
     this.busy = false;
     this.win = new WinHelper();
   }
@@ -466,7 +467,22 @@ export class GeminiBrowser {
     return this.hwnd;
   }
 
+  async detectHeadless() {
+    try {
+      const ver = await fetch(`http://127.0.0.1:${this.port}/json/version`, {
+        signal: AbortSignal.timeout(1500),
+      }).then((r) => r.json());
+      this.headless = /HeadlessChrome/i.test(String(ver?.["User-Agent"] || ""));
+      return this.headless;
+    } catch {
+      return this.headless;
+    }
+  }
+
   async setWindowVisible(visible, bounds = null) {
+    if (await this.cdpAlive()) {
+      await this.detectHeadless();
+    }
     if (visible && this.headless) {
       await this.launch({ visible: true, bounds });
       return;
@@ -524,93 +540,102 @@ export class GeminiBrowser {
     });
   }
 
-  async launch({ visible = false, bounds = null } = {}) {
+  async launch({ visible = false, bounds = null, initialUrl = null } = {}) {
     const wantHeadless = !visible && process.env.AGY_HEADLESS !== "0";
+    let resumeUrl = initialUrl || null;
     let alive = await this.cdpAlive();
     if (alive) {
+      await this.detectHeadless();
       const pages = await this.listPages().catch(() => []);
       if (pages.length === 0) {
         await this.close().catch(() => {});
         alive = false;
+      } else if (visible && this.headless) {
+        const curGemini = pages.find((p) => /gemini\.google\.com/i.test(p.url || ""));
+        if (curGemini?.url) resumeUrl = curGemini.url;
+        this._switchingMode = true;
+        await this.close().catch(() => {});
+        alive = false;
       }
     }
 
     if (alive) {
-      if (visible && this.headless) {
-        await this.close().catch(() => {});
-        alive = false;
-      } else if (!visible && !this.headless) {
+      if (!visible && !this.headless) {
         await this.setWindowVisible(false, bounds);
         return await this.status();
-      } else {
-        if (visible) {
-          await this.setWindowVisible(true, bounds);
+      }
+      if (visible) {
+        await this.setWindowVisible(true, bounds);
+      }
+      return await this.status();
+    }
+
+    try {
+      const bin = findChromeBinary();
+      if (!bin) {
+        throw new Error("Không tìm thấy Chrome / Edge / Brave trên máy.");
+      }
+
+      fs.mkdirSync(this.profileDir, { recursive: true });
+      this.visible = Boolean(visible);
+      this.headless = wantHeadless;
+      this.hwnd = null;
+
+      const targetUrl = resumeUrl || GEMINI_URL;
+      const args = [
+        `--user-data-dir=${this.profileDir}`,
+        `--remote-debugging-port=${this.port}`,
+        "--remote-debugging-address=127.0.0.1",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-component-update",
+        "--disable-domain-reliability",
+        "--disable-sync",
+        "--metrics-recording-only",
+        ...(wantHeadless
+          ? ["--headless=new", "--disable-gpu", "--window-size=1280,900"]
+          : [
+              visible ? "--window-position=140,70" : "--window-position=-30000,-30000",
+              "--window-size=1120,820",
+              "--new-window",
+            ]),
+        targetUrl,
+      ];
+
+      const child = spawn(bin, args, {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: !visible,
+      });
+      child.unref();
+      this.proc = child;
+
+      for (let i = 0; i < 40; i += 1) {
+        await sleep(300);
+        if (await this.cdpAlive()) break;
+      }
+      if (!(await this.cdpAlive())) {
+        throw new Error("Không thể khởi động Chrome với cổng debug 127.0.0.1:" + this.port);
+      }
+
+      // Gắn Win32 HWND và đặt đúng trạng thái ẩn/hiện thật (bỏ qua khi chạy headless ẩn hoàn toàn)
+      if (!this.headless) {
+        try {
+          await this.setWindowVisible(visible, bounds);
+        } catch {
+          await sleep(700);
+          await this.setWindowVisible(visible, bounds).catch(() => {});
         }
-        return await this.status();
       }
+
+      await sleep(600);
+      return await this.status();
+    } finally {
+      this._switchingMode = false;
     }
-
-    const bin = findChromeBinary();
-    if (!bin) {
-      throw new Error("Không tìm thấy Chrome / Edge / Brave trên máy.");
-    }
-
-    fs.mkdirSync(this.profileDir, { recursive: true });
-    this.visible = Boolean(visible);
-    this.headless = wantHeadless;
-    this.hwnd = null;
-
-    const args = [
-      `--user-data-dir=${this.profileDir}`,
-      `--remote-debugging-port=${this.port}`,
-      "--remote-debugging-address=127.0.0.1",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-timer-throttling",
-      "--disable-backgrounding-occluded-windows",
-      "--disable-renderer-backgrounding",
-      "--disable-component-update",
-      "--disable-domain-reliability",
-      "--disable-sync",
-      "--metrics-recording-only",
-      ...(wantHeadless
-        ? ["--headless=new", "--disable-gpu", "--window-size=1280,900"]
-        : [
-            visible ? "--window-position=140,70" : "--window-position=-30000,-30000",
-            "--window-size=1120,820",
-            "--new-window",
-          ]),
-      GEMINI_URL,
-    ];
-
-    const child = spawn(bin, args, {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: !visible,
-    });
-    child.unref();
-    this.proc = child;
-
-    for (let i = 0; i < 40; i += 1) {
-      await sleep(300);
-      if (await this.cdpAlive()) break;
-    }
-    if (!(await this.cdpAlive())) {
-      throw new Error("Không thể khởi động Chrome với cổng debug 127.0.0.1:" + this.port);
-    }
-
-    // Gắn Win32 HWND và đặt đúng trạng thái ẩn/hiện thật (bỏ qua khi chạy headless ẩn hoàn toàn)
-    if (!this.headless) {
-      try {
-        await this.setWindowVisible(visible, bounds);
-      } catch {
-        await sleep(700);
-        await this.setWindowVisible(visible, bounds).catch(() => {});
-      }
-    }
-
-    await sleep(600);
-    return await this.status();
   }
 
   async browserCall(method, params = {}) {
@@ -1810,6 +1835,11 @@ export class GeminiBrowser {
             return { ok: true, stopped: true, reply: latestReply || "", url: page?.url || "" };
           }
           await sleep(600);
+          if (this._switchingMode) {
+            for (let w = 0; w < 20 && (this._switchingMode || !(await this.cdpAlive())); w += 1) {
+              await sleep(400);
+            }
+          }
           if (!(await this.cdpAlive())) {
             if (latestReply) {
               return { ok: true, reply: latestReply, partial: true, url: page?.url || "" };
