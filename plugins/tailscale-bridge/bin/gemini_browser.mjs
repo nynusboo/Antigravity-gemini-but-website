@@ -359,6 +359,7 @@ export class GeminiBrowser {
     this.proc = null;
     this.hwnd = null;
     this.visible = false;
+    this.headless = false;
     this.busy = false;
     this.win = new WinHelper();
   }
@@ -466,6 +467,14 @@ export class GeminiBrowser {
   }
 
   async setWindowVisible(visible, bounds = null) {
+    if (visible && this.headless) {
+      await this.launch({ visible: true, bounds });
+      return;
+    }
+    if (!visible && this.headless) {
+      this.visible = false;
+      return;
+    }
     this.visible = Boolean(visible);
     if (!(await this.cdpAlive())) return;
     const x = Number.isFinite(bounds?.x) ? Math.round(bounds.x) : 140;
@@ -516,6 +525,7 @@ export class GeminiBrowser {
   }
 
   async launch({ visible = false, bounds = null } = {}) {
+    const wantHeadless = !visible && process.env.AGY_HEADLESS !== "0";
     let alive = await this.cdpAlive();
     if (alive) {
       const pages = await this.listPages().catch(() => []);
@@ -526,8 +536,18 @@ export class GeminiBrowser {
     }
 
     if (alive) {
-      await this.setWindowVisible(visible, bounds);
-      return await this.status();
+      if (visible && this.headless) {
+        await this.close().catch(() => {});
+        alive = false;
+      } else if (!visible && !this.headless) {
+        await this.setWindowVisible(false, bounds);
+        return await this.status();
+      } else {
+        if (visible) {
+          await this.setWindowVisible(true, bounds);
+        }
+        return await this.status();
+      }
     }
 
     const bin = findChromeBinary();
@@ -537,6 +557,7 @@ export class GeminiBrowser {
 
     fs.mkdirSync(this.profileDir, { recursive: true });
     this.visible = Boolean(visible);
+    this.headless = wantHeadless;
     this.hwnd = null;
 
     const args = [
@@ -552,9 +573,13 @@ export class GeminiBrowser {
       "--disable-domain-reliability",
       "--disable-sync",
       "--metrics-recording-only",
-      visible ? "--window-position=140,70" : "--window-position=-30000,-30000",
-      "--window-size=1120,820",
-      "--new-window",
+      ...(wantHeadless
+        ? ["--headless=new", "--disable-gpu", "--window-size=1280,900"]
+        : [
+            visible ? "--window-position=140,70" : "--window-position=-30000,-30000",
+            "--window-size=1120,820",
+            "--new-window",
+          ]),
       GEMINI_URL,
     ];
 
@@ -574,12 +599,14 @@ export class GeminiBrowser {
       throw new Error("Không thể khởi động Chrome với cổng debug 127.0.0.1:" + this.port);
     }
 
-    // Gắn Win32 HWND và đặt đúng trạng thái ẩn/hiện thật (ưu tiên ẩn tuyệt đối khi visible=false)
-    try {
-      await this.setWindowVisible(visible, bounds);
-    } catch {
-      await sleep(700);
-      await this.setWindowVisible(visible, bounds).catch(() => {});
+    // Gắn Win32 HWND và đặt đúng trạng thái ẩn/hiện thật (bỏ qua khi chạy headless ẩn hoàn toàn)
+    if (!this.headless) {
+      try {
+        await this.setWindowVisible(visible, bounds);
+      } catch {
+        await sleep(700);
+        await this.setWindowVisible(visible, bounds).catch(() => {});
+      }
     }
 
     await sleep(600);
@@ -644,6 +671,7 @@ export class GeminiBrowser {
       return {
         running: false,
         visible: false,
+        headless: false,
         port: this.port,
         ready: false,
         isLogin: false,
@@ -673,6 +701,7 @@ export class GeminiBrowser {
         return {
           running: true,
           visible: this.visible,
+          headless: Boolean(this.headless),
           port: this.port,
           ready: false,
           isLogin: false,
@@ -695,6 +724,7 @@ export class GeminiBrowser {
       return {
         running: true,
         visible: this.visible,
+        headless: Boolean(this.headless),
         port: this.port,
         ready: Boolean(info?.ready),
         isLogin: Boolean(info?.isLogin),
@@ -708,6 +738,7 @@ export class GeminiBrowser {
       return {
         running: true,
         visible: this.visible,
+        headless: Boolean(this.headless),
         port: this.port,
         ready: false,
         isLogin: false,
@@ -1390,6 +1421,7 @@ export class GeminiBrowser {
     this.proc = null;
     this.hwnd = null;
     this.visible = false;
+    this.headless = false;
     return await this.status();
   }
 
