@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,11 +25,14 @@ function maybeRefreshRuntimeEnv() {
       ANTIGRAVITY_LS_ADDRESS: lsAddress,
       ANTIGRAVITY_CSRF_TOKEN: csrfToken,
       ANTIGRAVITY_PROJECT_ID: process.env.ANTIGRAVITY_PROJECT_ID || cur.ANTIGRAVITY_PROJECT_ID || "",
-      AGY_WORKSPACE_DIR: process.env.AGY_WORKSPACE_DIR || cur.AGY_WORKSPACE_DIR || "D:\\antigravity-custom-theme-mod",
+      AGY_WORKSPACE_DIR:
+        process.env.AGY_WORKSPACE_DIR ||
+        cur.AGY_WORKSPACE_DIR ||
+        (process.cwd() !== path.parse(process.cwd()).root ? process.cwd() : os.homedir()),
       updatedAt: new Date().toISOString(),
     };
     const tmp = `${RUNTIME_ENV_PATH}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmp, RUNTIME_ENV_PATH);
   } catch {
     // non-fatal

@@ -933,12 +933,22 @@ export async function executeBrowserAction(args, ctx) {
         return { ok: false, text: "Chưa có URL http/https đang mở để chụp ảnh màn hình." };
       }
       const chromeCandidates = [
+        process.env.AGY_CHROME_PATH,
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        path.join(os.homedir(), "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
         "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
         "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
         path.join(process.env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe"),
         "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
         "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-      ];
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+      ].filter(Boolean);
       const chromeBin = chromeCandidates.find((p) => p && fs.existsSync(p));
       if (!chromeBin) return { ok: false, text: "Không tìm thấy Chrome/Edge để chụp screenshot headless." };
       const w = Number(args.width) || 1280;

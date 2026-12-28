@@ -60,6 +60,56 @@ https://github.com/user-attachments/assets/fcb6a45e-6afc-42b4-9159-af97243196b0
 
 ---
 
+## Step-by-Step Installation & Usage (macOS / Linux)
+
+### Step 1: Clone the Repository
+
+```bash
+git clone https://github.com/nynusboo/Antigravity-gemini-but-website.git
+cd Antigravity-gemini-but-website
+```
+
+### Step 2: Build the Rust Theme Engine & Lazy HTTP Payload
+
+```bash
+cargo build --release
+./target/release/agy-theme build
+```
+
+*(Optional: run `./scripts/install-unix.sh install` if you want a macOS `LaunchAgent` or Linux `systemd --user` unit to auto-start the theme daemon on login.)*
+
+### Step 3: Install the Tailscale Bridge Plugin, MCP Config & Context Sync Hook
+
+```bash
+chmod +x scripts/sync_plugin.sh start-antigravity-mod.command
+./scripts/sync_plugin.sh --to-local
+```
+
+> **Tips & Security Notes:**
+> - Pass `--skip-hook` if you do not want to register the `PreInvocation` context sync hook in `~/.gemini/config/hooks.json`.
+> - Use `--to-repo` to sync local plugin edits back into the repository.
+> - **Safe Funnel Default:** Automatic public Tailscale Funnel remounting is **disabled by default** (`127.0.0.1:8788` local-only). You can still manually enable `serve` or `funnel` via the Tailscale Bridge UI/tool, or set `AGY_AUTO_FUNNEL=1` if you explicitly want continuous public Funnel auto-heal.
+> - Override browser binary anytime with `AGY_CHROME_PATH="/path/to/chrome"`.
+
+### Step 4: Launch Everything Together
+
+Double-click **`start-antigravity-mod.command`** in Finder or run from Terminal:
+
+```bash
+./start-antigravity-mod.command
+```
+
+*(If Antigravity is already open without `--remote-debugging-port=0`, quit it with `Cmd+Q` and run `./start-antigravity-mod.command` — or pass `./start-antigravity-mod.command --relaunch`.)*
+
+### Step 5: Verify Health & Status
+
+```bash
+./target/release/agy-theme status
+./target/release/agy-theme verify
+```
+
+---
+
 ## Step-by-Step Installation & Usage (Windows)
 
 ### Step 1: Clone the Repository
@@ -154,14 +204,16 @@ To also remove the Tailscale Bridge plugin and hook, delete `%USERPROFILE%\.gemi
 ├── plugins/
 │   └── tailscale-bridge/        # MCP App server, 41 agent tools, hidden Chrome CDP, PreInvocation hook
 ├── scripts/
-│   ├── sync_plugin.ps1          # 2-way plugin sync (ToLocal / ToRepo) & PreInvocation hook installer
+│   ├── sync_plugin.sh           # macOS / Linux 2-way plugin sync (--to-local / --to-repo) & hook installer
+│   ├── sync_plugin.ps1          # Windows 2-way plugin sync (ToLocal / ToRepo) & PreInvocation hook installer
 │   ├── install-win.ps1          # Windows Task Scheduler / shortcut installer wrapper
 │   └── install-unix.sh          # macOS / Linux LaunchAgent & systemd wrapper
 ├── docs/
 │   ├── gemini-web-demo.mp4      # Gemini Web Composer walkthrough video
 │   └── demo.webp                # Theme Engine animated preview
 ├── themes/                      # Default presets, assets, and user media directory
-├── start-antigravity-mod.bat    # One-click launcher (Theme Daemon + Tailscale Bridge + Antigravity CDP)
+├── start-antigravity-mod.command # macOS / Linux one-click launcher (Theme Daemon + Bridge + Antigravity CDP)
+├── start-antigravity-mod.bat    # Windows one-click launcher (Theme Daemon + Tailscale Bridge + Antigravity CDP)
 ├── agy-theme.bat                # Interactive Windows CLI launcher
 ├── Cargo.toml                   # Rust crate manifest
 └── LICENSE                      # MIT License (Vumb-VibeCoder + upstream MIT attributions)

@@ -436,14 +436,29 @@ fn install_macos(paths: &AppPaths, no_startup: bool, watch_themes: bool) -> Resu
     if no_startup {
         let pid = start_daemon(paths, watch_themes)?;
         println!("[install] Rust daemon running (PID {pid}).");
+        if read_port_info().is_none() {
+            println!(
+                "[install] Note: DevToolsActivePort not found yet. Relaunch Antigravity with: open -a Antigravity --args --remote-debugging-port=0"
+            );
+        }
         return Ok(());
     }
     let daemon_exe = resolve_daemon_exe();
+    let is_dedicated = daemon_exe
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case("agy-theme-daemon"))
+        .unwrap_or(false);
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let plist_dir = Path::new(&home).join("Library").join("LaunchAgents");
     fs::create_dir_all(&plist_dir)?;
     let plist_path = plist_dir.join(format!("{SERVICE_LABEL}.plist"));
 
+    let subcmd_arg = if is_dedicated {
+        ""
+    } else {
+        "        <string>daemon</string>\n"
+    };
     let extra_arg = if watch_themes {
         "        <string>--watch-themes</string>\n"
     } else {
@@ -459,10 +474,15 @@ fn install_macos(paths: &AppPaths, no_startup: bool, watch_themes: bool) -> Resu
     <key>ProgramArguments</key>
     <array>
         <string>{}</string>
-        <string>--root</string>
+{subcmd_arg}        <string>--root</string>
         <string>{}</string>
 {extra_arg}    </array>
-    <key>WorkingDirectory</key>
+    <key>WorkingDirectory</key>"#,
+        daemon_exe.display(),
+        paths.root.display(),
+    );
+    let plist_tail = format!(
+        r#"
     <string>{}</string>
     <key>RunAtLoad</key>
     <true/>
@@ -475,13 +495,11 @@ fn install_macos(paths: &AppPaths, no_startup: bool, watch_themes: bool) -> Resu
 </dict>
 </plist>
 "#,
-        daemon_exe.display(),
-        paths.root.display(),
         paths.root.display(),
         paths.log_file.display(),
         paths.log_file.display(),
     );
-    fs::write(&plist_path, plist)?;
+    fs::write(&plist_path, format!("{plist}{plist_tail}"))?;
 
     let _ = Command::new("launchctl")
         .args(["unload", &plist_path.to_string_lossy()])
@@ -490,6 +508,11 @@ fn install_macos(paths: &AppPaths, no_startup: bool, watch_themes: bool) -> Resu
         .args(["load", "-w", &plist_path.to_string_lossy()])
         .output();
     println!("[install] LaunchAgent installed: {}", plist_path.display());
+    if read_port_info().is_none() {
+        println!(
+            "[install] Note: DevToolsActivePort not found yet. Relaunch Antigravity with: open -a Antigravity --args --remote-debugging-port=0"
+        );
+    }
     Ok(())
 }
 

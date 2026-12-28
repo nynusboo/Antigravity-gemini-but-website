@@ -78,7 +78,9 @@ const IGNORE_DIRS = new Set([
   "dist", ".next", ".backups", "chrome-profile"
 ]);
 
-const DEFAULT_WORKSPACE = process.env.AGY_WORKSPACE_DIR || "D:\\antigravity-custom-theme-mod";
+const DEFAULT_WORKSPACE =
+  process.env.AGY_WORKSPACE_DIR ||
+  (process.cwd() !== path.parse(process.cwd()).root ? process.cwd() : os.homedir());
 const BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
 const GEMINI_HOME = path.join(os.homedir(), ".gemini");
 
@@ -358,7 +360,7 @@ export function persistRuntimeEnvIfPresent(pluginDir) {
     updatedAt: new Date().toISOString(),
   };
   try {
-    fs.writeFileSync(envFile, JSON.stringify(next, null, 2), "utf8");
+    fs.writeFileSync(envFile, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
   } catch {
     // ignore
   }
@@ -574,11 +576,20 @@ async function generateImageAsset(pluginDir, args, conversationId = "") {
   // 2. Render HTML/SVG hoặc thẻ trực quan chất lượng cao bằng Chromium Headless cục bộ
   const chromeCandidates = [
     process.env.AGY_CHROME_PATH,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    path.join(os.homedir(), "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
     path.join(process.env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe"),
     "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
     "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
   ].filter(Boolean);
   const chromeBin = chromeCandidates.find((p) => fs.existsSync(p));
   if (!chromeBin) {
@@ -600,7 +611,7 @@ async function generateImageAsset(pluginDir, args, conversationId = "") {
   const tmpHtml = path.join(os.tmpdir(), `agy_img_${Date.now()}_${crypto.randomBytes(2).toString("hex")}.html`);
   const tmpProf = path.join(os.tmpdir(), `agy_img_prof_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`);
   fs.writeFileSync(tmpHtml, htmlDoc, "utf8");
-  const fileUrl = "file:///" + tmpHtml.replace(/\\/g, "/");
+  const fileUrl = new URL(`file://${tmpHtml.startsWith("/") ? "" : "/"}${tmpHtml.replace(/\\/g, "/")}`).href;
   const errMsg = await new Promise((resolve) => {
     execFile(
       chromeBin,

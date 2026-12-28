@@ -42,7 +42,9 @@ const BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
 const STATE_PATH = path.join(PLUGIN_DIR, "state.json");
 const CHAT_HISTORY_PATH = path.join(PLUGIN_DIR, "chat_history.json");
 const UPLOADS_TMP_DIR = path.join(PLUGIN_DIR, "uploads_tmp");
-const WORKSPACE_DIR = process.env.AGY_WORKSPACE_DIR || "D:\\antigravity-custom-theme-mod";
+const WORKSPACE_DIR =
+  process.env.AGY_WORKSPACE_DIR ||
+  (process.cwd() !== path.parse(process.cwd()).root ? process.cwd() : os.homedir());
 const HTTP_LOG_PATH = path.join(PLUGIN_DIR, "http.log");
 const CHROME_PROFILE_DIR = path.join(PLUGIN_DIR, "chrome-profile");
 const APP_URI = "ui://tailscale-bridge/app.html";
@@ -151,7 +153,7 @@ function formatMcpPrompt(rawText, alias, mentionContextBlock = "", opts = {}) {
 
 function saveState(s) {
   try {
-    fs.writeFileSync(STATE_PATH, JSON.stringify(s, null, 2), "utf8");
+    fs.writeFileSync(STATE_PATH, JSON.stringify(s, null, 2), { encoding: "utf8", mode: 0o600 });
   } catch {
     // ignore state persist errors
   }
@@ -548,11 +550,29 @@ async function ensureTailscaleFunnelHealth() {
 }
 
 function findTailscaleBin() {
+  if (process.env.AGY_TAILSCALE_BIN && fs.existsSync(process.env.AGY_TAILSCALE_BIN)) {
+    return process.env.AGY_TAILSCALE_BIN;
+  }
   if (process.platform === "win32") {
     const candidates = [
       "C:\\Program Files\\Tailscale\\tailscale.exe",
       "C:\\Program Files (x86)\\Tailscale\\tailscale.exe",
     ];
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+  } else if (process.platform === "darwin") {
+    const candidates = [
+      "/opt/homebrew/bin/tailscale",
+      "/usr/local/bin/tailscale",
+      "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+      "/usr/bin/tailscale",
+    ];
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+  } else {
+    const candidates = ["/usr/bin/tailscale", "/usr/local/bin/tailscale"];
     for (const c of candidates) {
       if (fs.existsSync(c)) return c;
     }
@@ -2726,16 +2746,19 @@ rl.on("line", async (line) => {
 });
 
 // Tự bật Local Bridge trên 127.0.0.1:8788 để nút Gemini Web trên composer gọi được ngay.
+// Bảo mật mặc định: KHÔNG tự bật Tailscale Funnel công khai trừ khi đặt AGY_AUTO_FUNNEL=1.
 const IS_DAEMON = process.argv.includes("--daemon");
+const AUTO_FUNNEL = process.env.AGY_AUTO_FUNNEL === "1";
 startBridgeServer()
   .then((res) => {
     if (res && res.ok) {
-      logHttp("BRIDGE", "listen", 200, `127.0.0.1:${state.port} pid=${process.pid} epoch=${BUS_EPOCH} daemon=${IS_DAEMON}`);
-      // Tự kiểm tra & giữ Tailscale Funnel (/agy + /.well-known -> 127.0.0.1:8788) luôn online 100%
-      setTimeout(() => ensureTailscaleFunnelHealth().catch(() => {}), 1500).unref();
-      setInterval(() => {
-        if (bridgeRunning) ensureTailscaleFunnelHealth().catch(() => {});
-      }, 60000).unref();
+      logHttp("BRIDGE", "listen", 200, `127.0.0.1:${state.port} pid=${process.pid} epoch=${BUS_EPOCH} daemon=${IS_DAEMON} autoFunnel=${AUTO_FUNNEL}`);
+      if (AUTO_FUNNEL) {
+        setTimeout(() => ensureTailscaleFunnelHealth().catch(() => {}), 1500).unref();
+        setInterval(() => {
+          if (bridgeRunning) ensureTailscaleFunnelHealth().catch(() => {});
+        }, 60000).unref();
+      }
     } else {
       logHttp("BRIDGE", "listen-failed", 500, `pid=${process.pid} err=${res?.error || "unknown"}`);
     }
@@ -2744,22 +2767,37 @@ startBridgeServer()
 
 function isAntigravityRunning() {
   return new Promise((resolve) => {
-    if (process.platform !== "win32") {
-      resolve(true);
+    if (process.platform === "win32") {
+      execFile(
+        "tasklist",
+        ["/FI", "IMAGENAME eq Antigravity.exe", "/NH"],
+        { windowsHide: true, timeout: 3000 },
+        (err, stdout) => {
+          if (err) {
+            resolve(true);
+            return;
+          }
+          resolve(/Antigravity\.exe/i.test(String(stdout || "")));
+        }
+      );
       return;
     }
-    execFile(
-      "tasklist",
-      ["/FI", "IMAGENAME eq Antigravity.exe", "/NH"],
-      { windowsHide: true, timeout: 3000 },
-      (err, stdout) => {
-        if (err) {
-          resolve(true);
-          return;
+    if (process.platform === "darwin") {
+      execFile(
+        "pgrep",
+        ["-f", "Antigravity.app/Contents/"],
+        { timeout: 3000 },
+        (err, stdout) => {
+          if (err && err.code !== 1) {
+            resolve(true);
+            return;
+          }
+          resolve(Boolean(String(stdout || "").trim()));
         }
-        resolve(/Antigravity\.exe/i.test(String(stdout || "")));
-      }
-    );
+      );
+      return;
+    }
+    resolve(true);
   });
 }
 

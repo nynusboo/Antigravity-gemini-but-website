@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { spawn } from "node:child_process";
@@ -11,8 +12,16 @@ const DEFAULT_CDP_PORT = 9333;
 
 function findChromeBinary() {
   const local = process.env.LOCALAPPDATA || "";
+  const home = os.homedir();
   const candidates = [
     process.env.AGY_CHROME_PATH,
+    // macOS
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    home && path.join(home, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    // Windows
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
     local && path.join(local, "Google", "Chrome", "Application", "chrome.exe"),
@@ -21,6 +30,13 @@ function findChromeBinary() {
     local && path.join(local, "Microsoft", "Edge", "Application", "msedge.exe"),
     "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     local && path.join(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+    // Linux
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/brave-browser",
+    "/usr/bin/microsoft-edge",
   ].filter(Boolean);
   for (const p of candidates) {
     try {
@@ -472,12 +488,27 @@ export class GeminiBrowser {
     await this.withSocket(ver.webSocketDebuggerUrl, async (send) => {
       const win = await send("Browser.getWindowForTarget", { targetId: target.id });
       if (!win || win.windowId === undefined) return;
-      await send("Browser.setWindowBounds", {
-        windowId: win.windowId,
-        bounds: visible
-          ? { windowState: "normal", left: x, top: y, width: w, height: h }
-          : { windowState: "normal", left: -30000, top: -30000, width: 1080, height: 820 },
-      });
+      if (visible) {
+        await send("Browser.setWindowBounds", {
+          windowId: win.windowId,
+          bounds: { windowState: "normal" },
+        }).catch(() => {});
+        await send("Browser.setWindowBounds", {
+          windowId: win.windowId,
+          bounds: { left: x, top: y, width: w, height: h },
+        }).catch(() => {});
+      } else {
+        // macOS clamps offscreen coordinates; minimize cleanly instead
+        await send("Browser.setWindowBounds", {
+          windowId: win.windowId,
+          bounds: { windowState: "minimized" },
+        }).catch(async () => {
+          await send("Browser.setWindowBounds", {
+            windowId: win.windowId,
+            bounds: { windowState: "normal", left: -30000, top: -30000, width: 1080, height: 820 },
+          }).catch(() => {});
+        });
+      }
     });
   }
 
@@ -1319,23 +1350,34 @@ export class GeminiBrowser {
     if (this.proc && !this.proc.killed) {
       try { this.proc.kill(); } catch {}
     }
-    if (process.platform === "win32" && (await this.cdpAlive())) {
+    if (await this.cdpAlive()) {
       try {
         const { execFile } = await import("node:child_process");
-        const safeDir = String(this.profileDir || "").replace(/'/g, "''");
-        await new Promise((resolve) => {
-          execFile(
-            "powershell.exe",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${safeDir}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
-            ],
-            { windowsHide: true, timeout: 5000 },
-            () => resolve()
-          );
-        });
+        if (process.platform === "win32") {
+          const safeDir = String(this.profileDir || "").replace(/'/g, "''");
+          await new Promise((resolve) => {
+            execFile(
+              "powershell.exe",
+              [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${safeDir}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+              ],
+              { windowsHide: true, timeout: 5000 },
+              () => resolve()
+            );
+          });
+        } else if (this.profileDir) {
+          await new Promise((resolve) => {
+            execFile(
+              "pkill",
+              ["-f", `--user-data-dir=${this.profileDir}`],
+              { timeout: 4000 },
+              () => resolve()
+            );
+          });
+        }
       } catch {
         // ignore
       }
