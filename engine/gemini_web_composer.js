@@ -5099,8 +5099,14 @@
         const now = Date.now();
         if (now - lastNewChatAt < 1500) return;
         lastNewChatAt = now;
+        // Keep any active Gemini Web task running in the background when switching to a new Antigravity session
         if (busy) {
-            await stopGeminiWeb().catch(() => {});
+            if (clearLocalNew && activeTurnConvId !== "new") {
+                turnsByConv["new"] = [];
+                persistTurns();
+                if (getConvId() === "new") renderTurns(false);
+            }
+            return;
         }
         if (clearLocalNew) {
             turnsByConv["new"] = [];
@@ -5294,7 +5300,7 @@
         if (!composer || !composer.contains(btn)) return;
         const aria = (btn.getAttribute("aria-label") || "").toLowerCase();
         const tid = (btn.getAttribute("data-testid") || "").toLowerCase();
-        if (busy && /cancel|stop|dừng/.test(aria + " " + tid)) {
+        if (busy && (!activeTurnConvId || getConvId() === activeTurnConvId) && /cancel|stop|dừng/.test(aria + " " + tid)) {
             ev.preventDefault();
             ev.stopPropagation();
             ev.stopImmediatePropagation();
